@@ -64,8 +64,9 @@ def convert_file(
         result.detected_type = file_type
         report(f"감지됨: {get_type_description(file_type)}", 0.10)
 
-        # Generate output filename
-        stem = input_path.stem
+        # Generate output filename (remove spaces and special chars)
+        import re
+        stem = re.sub(r'[^\w\-]', '_', input_path.stem)
         output_name = f"{stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
         output_path = OUTPUT_DIR / output_name
 

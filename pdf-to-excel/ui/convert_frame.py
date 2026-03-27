@@ -241,7 +241,12 @@ class ConvertFrame(ctk.CTkFrame):
 
     def _open_output(self):
         if self._result and self._result.output_path:
-            os.startfile(str(self._result.output_path))
+            path = self._result.output_path
+            if path.exists():
+                os.startfile(str(path))
+            else:
+                # Fallback: open the output folder instead
+                os.startfile(str(OUTPUT_DIR))
 
     def _open_folder(self):
         os.startfile(str(OUTPUT_DIR))
