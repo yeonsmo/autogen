@@ -2,9 +2,10 @@
 
 import os
 import shutil
+import subprocess
 import threading
 from pathlib import Path
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 from datetime import datetime
 
 import customtkinter as ctk
@@ -23,6 +24,7 @@ class ConvertFrame(ctk.CTkFrame):
         self.user = user
         self._converting = False
         self._result = None
+        self._saved_path = None  # User-chosen save location
         self._build_ui()
 
     def _build_ui(self):
@@ -112,6 +114,16 @@ class ConvertFrame(ctk.CTkFrame):
         btn_frame = ctk.CTkFrame(result_frame, fg_color="transparent")
         btn_frame.pack(fill="x", padx=15, pady=(0, 15))
 
+        self.save_btn = ctk.CTkButton(
+            btn_frame,
+            text="다른 이름으로 저장",
+            width=160,
+            height=40,
+            state="disabled",
+            command=self._save_as,
+        )
+        self.save_btn.pack(side="left", padx=(0, 10))
+
         self.download_btn = ctk.CTkButton(
             btn_frame,
             text="Excel 파일 열기",
@@ -158,9 +170,11 @@ class ConvertFrame(ctk.CTkFrame):
         self.result_text.configure(state="normal")
         self.result_text.delete("1.0", "end")
         self.result_text.configure(state="disabled")
+        self.save_btn.configure(state="disabled")
         self.download_btn.configure(state="disabled")
         self.folder_btn.configure(state="disabled")
         self._result = None
+        self._saved_path = None
 
     def _start_conversion(self):
         if self._converting or not self.selected_file:
@@ -216,18 +230,32 @@ class ConvertFrame(ctk.CTkFrame):
         if result.success:
             self.status_label.configure(text="변환 완료!", text_color="green")
             self.progress_bar.set(1.0)
+
+            file_exists = result.output_path and result.output_path.exists()
+            file_size = result.output_path.stat().st_size if file_exists else 0
+
             info = (
                 f"상태: 성공\n"
                 f"감지된 파일 유형: {get_type_description(result.detected_type)}\n"
                 f"변환 방법: {result.method_used}\n"
                 f"페이지 수: {result.pages_count}\n"
                 f"추출된 표 수: {result.tables_count}\n"
-                f"출력 파일: {result.output_path.name}\n"
-                f"저장 경로: {result.output_path}"
+                f"파일 크기: {file_size:,} bytes\n"
+                f"저장 위치: {result.output_path}"
             )
             self.result_text.insert("1.0", info)
-            self.download_btn.configure(state="normal")
-            self.folder_btn.configure(state="normal")
+
+            if file_exists:
+                self.save_btn.configure(state="normal")
+                self.download_btn.configure(state="normal")
+                self.folder_btn.configure(state="normal")
+
+                # Auto-prompt "Save As" to user's Desktop
+                self.after(200, self._auto_save_as)
+            else:
+                info += "\n\n[경고] 파일이 생성되지 않았습니다!"
+                self.result_text.delete("1.0", "end")
+                self.result_text.insert("1.0", info)
         else:
             self.status_label.configure(text="변환 실패", text_color="red")
             info = (
@@ -239,14 +267,59 @@ class ConvertFrame(ctk.CTkFrame):
 
         self.result_text.configure(state="disabled")
 
+    def _auto_save_as(self):
+        """After conversion, automatically prompt user to save the file."""
+        if not self._result or not self._result.output_path:
+            return
+
+        src = self._result.output_path
+        default_name = src.name
+
+        # Default to Desktop
+        desktop = Path.home() / "Desktop"
+        if not desktop.exists():
+            desktop = Path.home()
+
+        save_path = filedialog.asksaveasfilename(
+            title="변환된 Excel 파일 저장",
+            initialdir=str(desktop),
+            initialfile=default_name,
+            defaultextension=".xlsx",
+            filetypes=[("Excel 파일", "*.xlsx")],
+        )
+
+        if save_path:
+            shutil.copy2(str(src), save_path)
+            self._saved_path = save_path
+            self.status_label.configure(
+                text=f"저장 완료: {os.path.basename(save_path)}", text_color="green"
+            )
+
+    def _save_as(self):
+        """Manual Save As."""
+        self._auto_save_as()
+
     def _open_output(self):
-        if self._result and self._result.output_path:
-            path = self._result.output_path
-            if path.exists():
-                os.startfile(str(path))
-            else:
-                # Fallback: open the output folder instead
-                os.startfile(str(OUTPUT_DIR))
+        """Open the Excel file."""
+        # Prefer the user-saved path
+        path = self._saved_path
+        if not path and self._result and self._result.output_path:
+            path = str(self._result.output_path)
+
+        if path and os.path.exists(str(path)):
+            try:
+                subprocess.Popen(['cmd', '/c', 'start', '', str(path)], shell=False)
+            except Exception as e:
+                messagebox.showerror("오류", f"파일을 열 수 없습니다:\n{e}")
+        else:
+            messagebox.showwarning("경고", "파일을 찾을 수 없습니다.\n'다른 이름으로 저장'을 사용해주세요.")
 
     def _open_folder(self):
-        os.startfile(str(OUTPUT_DIR))
+        """Open the output folder in Explorer."""
+        folder = OUTPUT_DIR
+        if self._saved_path:
+            folder = os.path.dirname(self._saved_path)
+        try:
+            subprocess.Popen(['explorer', str(folder)])
+        except Exception:
+            pass
